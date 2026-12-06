@@ -162,6 +162,9 @@ struct App {
     source_index: usize,
     preview: String,
     image: Option<egui::TextureHandle>,
+    // Una sola ventana externa para la vista previa.
+    preview_open: bool,
+    preview_close: Arc<AtomicBool>,
     last_folder: Option<PathBuf>,
     // Maximizar después de que Windows haya creado la ventana nativa.
     maximized_on_start: bool,
@@ -189,6 +192,7 @@ impl App {
         self.deleted.clear();
         self.preview.clear();
         self.image = None;
+        self.preview_open = false;
         self.searched = false;
         self.last_folder = None;
     }
@@ -488,6 +492,7 @@ impl App {
     }
 
     fn preview_entry(&mut self, i: usize, ctx: &egui::Context) {
+        self.preview_open = true;
         let entry = self.deleted[i].1.clone();
         let data = File::open(&self.source).and_then(|mut f| ntfs::read(&mut f, &entry, 8 << 20));
         match data {
@@ -503,6 +508,7 @@ impl App {
     }
 
     fn preview_item(&mut self, i: usize, ctx: &egui::Context) {
+        self.preview_open = true;
         let item = self.items[i].1.clone();
         let data = File::open(&self.source).and_then(|mut f| carve::read(&mut f, &item));
         match data {
@@ -613,15 +619,6 @@ impl App {
         });
     }
 
-    fn preview_pane(&self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().id_salt("vista").auto_shrink([false, false]).show(ui, |ui| {
-            if let Some(texture) = &self.image {
-                ui.image(texture);
-            }
-            ui.label(&self.preview);
-        });
-    }
-
     fn recover_row(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool, marked: usize) {
         ui.horizontal(|ui| {
             let button = big(&format!("Recuperar seleccionados ({marked})"));
@@ -694,9 +691,6 @@ impl App {
         if let Some(i) = view {
             self.preview_entry(i, ctx);
         }
-        egui::CollapsingHeader::new("Vista previa del archivo seleccionado")
-            .default_open(false)
-            .show(ui, |ui| self.preview_pane(ui));
     }
 
     fn items_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool) {
@@ -756,9 +750,6 @@ impl App {
         if let Some(i) = view {
             self.preview_item(i, ctx);
         }
-        egui::CollapsingHeader::new("Vista previa del archivo seleccionado")
-            .default_open(false)
-            .show(ui, |ui| self.preview_pane(ui));
     }
 
     fn results(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool) {
@@ -777,6 +768,48 @@ impl App {
     }
 }
 
+impl App {
+    /// Muestra la vista previa en una única ventana independiente de Windows.
+    fn show_preview_window(&mut self, ctx: &egui::Context) {
+        if self.preview_close.swap(false, Ordering::Relaxed) {
+            self.preview_open = false;
+        }
+
+        if !self.preview_open {
+            return;
+        }
+
+        let preview = self.preview.clone();
+        let image = self.image.clone();
+        let close_flag = self.preview_close.clone();
+        let viewport_id = egui::ViewportId::from_hash_of("fenix-recover-file-preview");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vista previa - Fenix Recover")
+            .with_inner_size([760.0, 560.0])
+            .with_min_inner_size([420.0, 300.0])
+            .with_resizable(true);
+
+        ctx.show_viewport_deferred(viewport_id, builder, move |preview_ctx, _class| {
+            if preview_ctx.input(|input| input.viewport().close_requested()) {
+                close_flag.store(true, Ordering::Relaxed);
+            }
+
+            egui::CentralPanel::default().show(preview_ctx, |ui| {
+                ui.heading("Vista previa del archivo");
+                ui.separator();
+                egui::ScrollArea::both()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if let Some(texture) = &image {
+                            ui.image(texture);
+                        }
+                        ui.label(&preview);
+                    });
+            });
+        });
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         // En Windows, pedir la maximización en el primer frame evita que la
@@ -787,6 +820,7 @@ impl eframe::App for App {
             self.maximized_on_start = true;
         }
         self.poll();
+        self.show_preview_window(ctx);
         let busy = self.rx.is_some();
 
         // El estado va siempre abajo y a la vista, para no perderse los avisos.
