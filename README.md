@@ -2,6 +2,11 @@
 
 # Fenix Recover
 
+<a href="https://github.com/MR-Rodolfo/Fenix-Recover/releases/tag/Fenix-Recover">Releases</a>
+
+
+<a href="https://fenixrecover.vercel.app/">Pagina Web</a>
+
 **Recupera archivos borrados de tu disco o USB en Windows.**  
 Elige la carpeta, pulsa Buscar y marca lo que quieres recuperar.
 
